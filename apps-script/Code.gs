@@ -242,8 +242,12 @@ function getReportData(ss) {
       continue;
     }
 
-    // 6. Builders / New Projects Tab
-    if (/^builders?\b/i.test(name) || /new\s*projects/i.test(name)) {
+    // 6. Builders / New Projects Tab (including '18 Nov View')
+    if (/18\s*nov\s*view/i.test(name)) {
+      buildersSheet = sheet;
+      continue;
+    }
+    if (!buildersSheet && (/^builders?\b/i.test(name) || /new\s*projects/i.test(name))) {
       buildersSheet = sheet;
       continue;
     }
@@ -825,6 +829,88 @@ function parseBuildersData(sheet, tz) {
     return fallbackIdx;
   }
 
+  function findColStrict(exactPatterns) {
+    for (var i = 0; i < headers.length; i++) {
+      for (var p = 0; p < exactPatterns.length; p++) {
+        if (headers[i] === exactPatterns[p].toLowerCase().trim()) return i;
+      }
+    }
+    return -1;
+  }
+
+  function findAllCols(prefix) {
+    var cols = [];
+    for (var i = 0; i < headers.length; i++) {
+      if (headers[i].indexOf(prefix) === 0) cols.push(i);
+    }
+    return cols;
+  }
+
+  function normalizeBuilderReject(statusStr, rawReason) {
+    var st = String(statusStr || '').toLowerCase().trim();
+    var rr = String(rawReason || '').trim();
+    var rrLower = rr.toLowerCase();
+
+    if (st === 'followup_nc_reject' || rrLower === 'followup_nc_reject' || rrLower === 'follow up nc reject') {
+      return { cat: 'Uncontactable', reason: 'Follow-up Not Contactable Reject' };
+    }
+    if (st === 'lead_expired' || rrLower === 'lead_expired') {
+      return { cat: 'System Expired', reason: 'Lead Expired (Auto-expired)' };
+    }
+    if (st === 'new' && !rr) {
+      return { cat: 'Open / In Progress', reason: 'Open / Active Lead' };
+    }
+    if (rrLower === 'not_contactable' || rrLower === 'non contactable') {
+      return { cat: 'Uncontactable', reason: 'Not Contactable / RNR' };
+    }
+    if (rrLower === 'lead_not_interested' || rrLower === 'not interested for purchase') {
+      return { cat: 'Not Interested', reason: 'Not Interested for Purchase' };
+    }
+    if (rrLower === 'already got a house' || rrLower === 'booked the flat' || rrLower === 'closed_other_project_via_nb') {
+      return { cat: 'Already Purchased', reason: 'Already Bought / Booked (Self / Other NB Project)' };
+    }
+    if (rrLower === 'duplicate lead') {
+      return { cat: 'Duplicate / Transferred', reason: 'Duplicate Lead' };
+    }
+    if (rrLower === 'cloned to matching project') {
+      return { cat: 'Duplicate / Transferred', reason: 'Cloned / Transferred To Matching Project' };
+    }
+    if (rrLower === 'budget mismatch') {
+      return { cat: 'Requirement Mismatch', reason: 'Budget Mismatch' };
+    }
+    if (rrLower === 'locality mismatch') {
+      return { cat: 'Requirement Mismatch', reason: 'Locality Mismatch' };
+    }
+    if (rrLower === 'looking for resale property') {
+      return { cat: 'Requirement Mismatch', reason: 'Looking for Resale Property' };
+    }
+    if (rrLower.indexOf('looking for plot') !== -1 || rrLower.indexOf('specific configurations') !== -1 || rrLower.indexOf('independent house') !== -1) {
+      return { cat: 'Requirement Mismatch', reason: 'Property Type / Config Mismatch (Plot/Villa/BHK)' };
+    }
+    if (rrLower === 'broker') {
+      return { cat: 'Not Interested / Invalid', reason: 'Broker / Channel Partner' };
+    }
+    if (rrLower === 'clicked by mistake') {
+      return { cat: 'Not Interested / Invalid', reason: 'Clicked By Mistake / Accidental Click' };
+    }
+    if (rrLower === 'do not call') {
+      return { cat: 'Not Interested / Invalid', reason: 'Do Not Call (DNC)' };
+    }
+    if (rrLower === 'nb employee') {
+      return { cat: 'Not Interested / Invalid', reason: 'Internal Employee Test Lead' };
+    }
+    if (rrLower === 'plan dropped') {
+      return { cat: 'Not Interested / Invalid', reason: 'Purchase Plan Dropped' };
+    }
+    if (rrLower === 'rental lead' || rrLower === 'rent out calling') {
+      return { cat: 'Not Interested / Invalid', reason: 'Rental / Rent Out Enquiry' };
+    }
+    if (!rr && st.indexOf('reject') !== -1) {
+      return { cat: 'Other / Unspecified', reason: 'Rejected - Reason Missing' };
+    }
+    return { cat: rr ? 'Other / Unspecified' : 'Open / In Progress', reason: rr || 'Open / Active Lead' };
+  }
+
   var colLeadId = findCol(['lead_id', 'id'], ['lead_id', 'id'], 0);
   var colLeadCreatedOn = findCol(['lead_created_on', 'created_on', 'date'], ['lead_created_on', 'created_on', 'created'], 3);
   var colCity = findCol(['lead_city', 'city'], ['lead_city', 'city'], 4);
@@ -832,10 +918,12 @@ function parseBuildersData(sheet, tz) {
   var colUserId = findCol(['user_id'], ['user_id', 'user id'], 6);
   var colStatus = findCol(['status'], ['status'], 13);
   var colSubStatus = findCol(['sub_status'], ['sub_status', 'sub status'], 14);
-  var colMeetingType1 = findCol(['meeting_type.1', 'meeting_type 1'], ['meeting_type.1', 'meeting_type 1', 'meeting_type'], 30);
-  var colSvStage = findCol(['sv_stage'], ['sv_stage', 'sv stage', 'site visit'], 37);
-  var colCleanedRejectCat = findCol(['cleaned_reject_category'], ['cleaned_reject_category', 'reject_category', 'category'], 38);
-  var colCleanedRejectReason = findCol(['cleaned_reject_reason'], ['cleaned_reject_reason', 'reject_reason', 'reason'], 39);
+  var colRejectReason = findColStrict(['reject_reason']);
+  var meetingTypeCols = findAllCols('meeting_type');
+  var meetingStatusCols = findAllCols('meeting_status');
+  var colSvStage = findColStrict(['sv_stage', 'sv stage']);
+  var colCleanedRejectCat = findColStrict(['cleaned_reject_category']);
+  var colCleanedRejectReason = findColStrict(['cleaned_reject_reason']);
   var colElapsedTime = findCol(['elapsed_time'], ['elapsed_time', 'elapsed time'], 20);
   var colRmEmail = findCol(['rm_email'], ['rm_email', 'rm email'], 26);
 
@@ -907,8 +995,22 @@ function parseBuildersData(sheet, tz) {
       cityObj.phones[userKey] = true;
     }
 
-    // Site visit tracking
-    var sv = String(row[colSvStage] || '').toLowerCase().trim();
+    // Site visit tracking (use sv_stage if present, else derive from meeting_type / meeting_status)
+    var svRaw = (colSvStage !== -1) ? String(row[colSvStage] || '').trim() : '';
+    if (!svRaw) {
+      for (var mIdx = 0; mIdx < meetingTypeCols.length; mIdx++) {
+        var mtVal = String(row[meetingTypeCols[mIdx]] || '').toLowerCase().trim();
+        var msVal = (mIdx < meetingStatusCols.length) ? String(row[meetingStatusCols[mIdx]] || '').toLowerCase().trim() : '';
+        if (mtVal === 'site_visit') {
+          if (msVal === 'completed') svRaw = 'SV Done';
+          else if (msVal === 'cancelled') svRaw = 'Cancelled';
+          else if (msVal === 'scheduled' || msVal === 'confirmed') svRaw = 'SV Scheduled';
+        } else if (mtVal === 'virtual_meet_builder' && msVal === 'completed' && !svRaw) {
+          svRaw = 'SV Done';
+        }
+      }
+    }
+    var sv = svRaw.toLowerCase();
     var isSvDone = (sv === 'sv done');
     var isSvBooked = (sv === 'sv scheduled' || sv === 'cancelled' || sv === 'sv done');
     if (cityObj) {
@@ -916,13 +1018,28 @@ function parseBuildersData(sheet, tz) {
       if (isSvDone) cityObj.sv_done++;
     }
 
-    // Call patch
-    var mt1 = String(row[colMeetingType1] || '').toLowerCase().trim();
-    var isCallPatch = (mt1 === 'call_patch');
+    // Call patch (check any meeting_type column for call_patch)
+    var isCallPatch = false;
+    for (var mIdx = 0; mIdx < meetingTypeCols.length; mIdx++) {
+      if (String(row[meetingTypeCols[mIdx]] || '').toLowerCase().trim() === 'call_patch') {
+        isCallPatch = true;
+        break;
+      }
+    }
     if (cityObj && isCallPatch) cityObj.call_patch++;
 
+    // Reject Category & Reason (use pre-cleaned columns if present, else derive from status + reject_reason)
+    var rawStatus = String(row[colStatus] || '').trim();
+    var rawReason = (colRejectReason !== -1) ? String(row[colRejectReason] || '').trim() : '';
+    var cat = (colCleanedRejectCat !== -1) ? String(row[colCleanedRejectCat] || '').trim() : '';
+    var reason = (colCleanedRejectReason !== -1) ? String(row[colCleanedRejectReason] || '').trim() : '';
+    if (!cat || !reason) {
+      var norm = normalizeBuilderReject(rawStatus, rawReason);
+      if (!cat) cat = norm.cat;
+      if (!reason) reason = norm.reason;
+    }
+
     // Connected / Spoken Conversation
-    var cat = String(row[colCleanedRejectCat] || '').trim();
     var catLower = cat.toLowerCase();
     var sub = String(row[colSubStatus] || '').toLowerCase().trim();
     var isConnected = (spokenCats.indexOf(catLower) !== -1 || sub === 'follow_up');
@@ -932,7 +1049,7 @@ function parseBuildersData(sheet, tz) {
     var isDialled = (isConnected || isCallPatch || isSvBooked || catLower === 'uncontactable' ||
                      sub.indexOf('nc_') === 0 || toNum(row[colElapsedTime]) > 0 ||
                      String(row[colRmEmail] || '').trim() !== '' ||
-                     String(row[colStatus] || '').toLowerCase().indexOf('reject') !== -1);
+                     rawStatus.toLowerCase().indexOf('reject') !== -1);
     if (cityObj && isDialled) cityObj.dialled++;
 
     // Rejection categories
@@ -941,7 +1058,6 @@ function parseBuildersData(sheet, tz) {
     }
 
     // Granular reason
-    var reason = String(row[colCleanedRejectReason] || '').trim();
     if (reason && reason.toLowerCase() !== 'open / active lead') {
       reasonCounts[reason] = (reasonCounts[reason] || 0) + 1;
     }
@@ -991,7 +1107,7 @@ function parseBuildersData(sheet, tz) {
       sb: sub,
       ct: cat,
       r: reason,
-      sv: String(row[colSvStage] || '').trim(),
+      sv: svRaw,
       cp: isCallPatch ? 1 : 0,
       el: toNum(row[colElapsedTime]),
       rm: String(row[colRmEmail] || '').trim()
